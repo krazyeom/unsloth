@@ -18,6 +18,36 @@ export type ChatView =
 
 export type ProjectMemoryMode = "default" | "project_only" | "off";
 
+export type SshAuthMethod = "key_path" | "key_content" | "agent" | "ssh_config";
+
+export interface SshWorkingFolderConfig {
+  host: string;
+  port: number;
+  username?: string | null;
+  remotePath: string;
+  authMethod: SshAuthMethod;
+  keyPath?: string | null;
+  hostAlias?: string | null;
+  strictHostKeyChecking?: "accept-new" | "yes";
+  hasPrivateKey?: boolean;
+  hasPassphrase?: boolean;
+}
+
+export interface SshWorkingFolderInput {
+  host: string;
+  port: number;
+  username?: string | null;
+  remotePath: string;
+  authMethod: SshAuthMethod;
+  keyPath?: string | null;
+  privateKey?: string | null;
+  passphrase?: string | null;
+  hostAlias?: string | null;
+  strictHostKeyChecking?: "accept-new" | "yes";
+  keepSavedSecrets?: boolean;
+  clearPassphrase?: boolean;
+}
+
 export interface ProjectRecord {
   id: string;
   name: string;
@@ -29,6 +59,7 @@ export interface ProjectRecord {
   workingFolderStatus?: "ok" | "missing" | "replaced" | null;
   workingFolderDisplay?: string | null;
   workingFolderBranch?: string | null;
+  remoteConfig?: SshWorkingFolderConfig | null;
   sandboxWorkingFolder?: boolean;
   memoryMode?: ProjectMemoryMode;
   archived: boolean;

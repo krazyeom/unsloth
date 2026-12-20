@@ -93,6 +93,9 @@ from storage.studio_db import (
     count_chat_messages_for_threads,
     list_chat_threads,
     remap_chat_thread_document_ids,
+    available_project_remote_config,
+    get_project_remote_config,
+    set_chat_project_remote_working_folder,
     set_chat_project_working_folder,
     project_working_folder_status,
     ProjectWorkingFolderConflictError,
@@ -347,6 +350,93 @@ class ChatMessage(BaseModel):
 ProjectMemoryMode = Literal["default", "project_only", "off"]
 
 
+class SshWorkingFolderConfig(BaseModel):
+    host: str
+    port: int = 22
+    username: Optional[str] = None
+    remotePath: str
+    authMethod: Literal["key_path", "key_content", "agent", "ssh_config"] = "key_path"
+    keyPath: Optional[str] = None
+    hostAlias: Optional[str] = None
+    strictHostKeyChecking: Literal["accept-new", "yes"] = "accept-new"
+    hasPrivateKey: bool = False
+    hasPassphrase: bool = False
+
+
+class SshWorkingFolderInput(BaseModel):
+    model_config = ConfigDict(extra = "forbid")
+    host: str = Field(default = "", max_length = 255)
+    port: int = Field(default = 22, ge = 1, le = 65535)
+    username: Optional[str] = Field(default = None, max_length = 128)
+    remotePath: str = Field(default = "", max_length = 4096)
+    authMethod: Literal["key_path", "key_content", "agent", "ssh_config"] = "key_path"
+    keyPath: Optional[str] = Field(default = None, max_length = 4096)
+    privateKey: Optional[str] = Field(default = None, max_length = 65536)
+    passphrase: Optional[str] = Field(default = None, max_length = 1024)
+    hostAlias: Optional[str] = Field(default = None, max_length = 255)
+    strictHostKeyChecking: Literal["accept-new", "yes"] = "accept-new"
+    keepSavedSecrets: bool = False
+    clearPassphrase: bool = False
+
+
+class SshTestRequest(BaseModel):
+    model_config = ConfigDict(extra = "forbid")
+    config: SshWorkingFolderInput
+    projectId: Optional[str] = None
+
+
+class SshBrowseRequest(BaseModel):
+    model_config = ConfigDict(extra = "forbid")
+    config: SshWorkingFolderInput
+    path: Optional[str] = Field(default = None, max_length = 4096)
+    showHidden: bool = False
+    projectId: Optional[str] = None
+
+
+class SshLocalHostEntry(BaseModel):
+    alias: str
+    host: str
+    username: Optional[str] = None
+    port: int = 22
+    keyPath: Optional[str] = None
+
+
+class SshLocalConfigResponse(BaseModel):
+    hasSshBinary: bool = False
+    hasSshAgent: bool = False
+    hosts: list[SshLocalHostEntry] = []
+    keyPaths: list[str] = []
+
+
+class SshTestResponse(BaseModel):
+    ok: bool
+    resolvedPath: Optional[str] = None
+    homeDir: Optional[str] = None
+    exists: Optional[bool] = None
+    isDir: Optional[bool] = None
+    writable: Optional[bool] = None
+    isGitRepo: Optional[bool] = None
+    gitBranch: Optional[str] = None
+    osName: Optional[str] = None
+    hasPython3: Optional[bool] = None
+    hasGit: Optional[bool] = None
+    error: Optional[str] = None
+
+
+class SshBrowseEntry(BaseModel):
+    name: str
+    kind: Literal["dir"] = "dir"
+    hidden: bool = False
+
+
+class SshBrowseResponse(BaseModel):
+    path: str
+    parent: Optional[str] = None
+    home: str
+    entries: list[SshBrowseEntry]
+    truncated: bool = False
+
+
 class ChatProject(BaseModel):
     id: str
     name: str
@@ -360,6 +450,7 @@ class ChatProject(BaseModel):
     workingFolderStatus: Optional[str] = None
     workingFolderDisplay: Optional[str] = None
     workingFolderBranch: Optional[str] = None
+    remoteConfig: Optional[SshWorkingFolderConfig] = None
     sandboxWorkingFolder: bool = False
     # Default: personal and project facts; project_only: this project's facts only; off: none.
     memoryMode: ProjectMemoryMode = "default"
@@ -375,16 +466,22 @@ class ChatProjectWorkingFolder(BaseModel):
     server_path: Optional[str] = Field(
         default = None, alias = "serverPath", min_length = 1, max_length = 4096
     )
+    ssh: Optional[SshWorkingFolderInput] = None
 
     @model_validator(mode = "after")
     def _exactly_one(self):
-        if (self.native_path_lease is None) == (self.server_path is None):
-            raise ValueError("Send exactly one of nativePathLease or serverPath.")
+        provided = sum(
+            item is not None for item in (self.native_path_lease, self.server_path, self.ssh)
+        )
+        if provided != 1:
+            raise ValueError("Send exactly one of nativePathLease, serverPath, or ssh.")
         return self
 
 
 class ChatProjectFolderAccess(BaseModel):
     serverPath: bool = False
+    ssh: bool = False
+    sshLocalConfig: bool = False
 
 
 class ChatProjectCreate(ChatProject):
@@ -1488,6 +1585,21 @@ def _project_out(project: dict) -> ChatProject:
     from utils.paths.folder_info import git_head_branch, tilde_path
 
     folder = project.get("workingFolder")
+    remote_cfg = get_project_remote_config(project)
+    if remote_cfg is not None:
+        from core import ssh_remote
+
+        flags = ssh_remote.get_project_ssh_secret_flags(project["id"])
+        remote_out = SshWorkingFolderConfig(**{**remote_cfg, **flags})
+        return ChatProject(
+            **{
+                **project,
+                "workingFolderStatus": "ok",
+                "workingFolderDisplay": ssh_remote.format_ssh_display(remote_cfg),
+                "workingFolderBranch": ssh_remote.cached_remote_git_branch(project["id"]),
+                "remoteConfig": remote_out,
+            }
+        )
     status = project_working_folder_status(project) if folder else None
     return ChatProject(
         **{
@@ -1495,6 +1607,7 @@ def _project_out(project: dict) -> ChatProject:
             "workingFolderStatus": status,
             "workingFolderDisplay": tilde_path(folder) if folder else None,
             "workingFolderBranch": git_head_branch(folder) if status == "ok" else None,
+            "remoteConfig": None,
         }
     )
 
@@ -1740,9 +1853,175 @@ def _checked_project_folder(path: str) -> tuple[str, tuple[int, int]]:
     return path, (st.st_dev, st.st_ino)
 
 
+def _require_ssh_access(*, uses_local_files: bool = False) -> None:
+    if not is_owner_context() or via_api_key_context():
+        raise HTTPException(
+            status_code = 403,
+            detail = "Only the owner can use an SSH remote working folder.",
+        )
+    if uses_local_files and not policy.server_folder_pick_permitted():
+        raise HTTPException(
+            status_code = 403,
+            detail = (
+                "Using local SSH config or key files only works on this computer with remote "
+                "access off. Paste a private key instead, or turn off remote access."
+            ),
+        )
+
+
 @router.get("/project-folder-access", response_model = ChatProjectFolderAccess)
 def get_project_folder_access(current_subject: str = Depends(get_current_subject)):
-    return ChatProjectFolderAccess(serverPath = policy.server_folder_pick_permitted())
+    local_ok = policy.server_folder_pick_permitted()
+    ssh_ok = is_owner_context() and not via_api_key_context()
+    return ChatProjectFolderAccess(
+        serverPath = local_ok,
+        ssh = ssh_ok,
+        sshLocalConfig = local_ok,
+    )
+
+
+@router.get("/ssh/local-config", response_model = SshLocalConfigResponse)
+def get_local_ssh_config(current_subject: str = Depends(get_current_subject)):
+    _require_ssh_access(uses_local_files = True)
+    from core import ssh_remote
+
+    return SshLocalConfigResponse(**ssh_remote.discover_local_ssh_config())
+
+
+@router.post("/ssh/test", response_model = SshTestResponse)
+def test_ssh_connection(
+    payload: SshTestRequest,
+    current_subject: str = Depends(get_current_subject),
+):
+    from core import ssh_remote
+
+    raw = payload.config.model_dump()
+    uses_local = raw.get("authMethod") in ("key_path", "ssh_config", "agent")
+    _require_ssh_access(uses_local_files = uses_local)
+    try:
+        validated = ssh_remote.validate_ssh_config(raw)
+        private_key = (
+            ssh_remote.validate_private_key(raw["privateKey"])
+            if raw.get("privateKey")
+            else None
+        )
+        passphrase = (
+            ssh_remote.validate_passphrase(raw["passphrase"])
+            if raw.get("passphrase")
+            else None
+        )
+    except ssh_remote.SshConfigError as exc:
+        raise HTTPException(status_code = 400, detail = str(exc)) from exc
+    result = ssh_remote.test_connection(
+        validated,
+        private_key = private_key,
+        passphrase = passphrase,
+        project_id = payload.projectId if raw.get("keepSavedSecrets") else None,
+    )
+    return SshTestResponse(**result)
+
+
+@router.post("/ssh/browse", response_model = SshBrowseResponse)
+def browse_ssh_folder(
+    payload: SshBrowseRequest,
+    current_subject: str = Depends(get_current_subject),
+):
+    from core import ssh_remote
+
+    raw = payload.config.model_dump()
+    uses_local = raw.get("authMethod") in ("key_path", "ssh_config", "agent")
+    _require_ssh_access(uses_local_files = uses_local)
+    try:
+        validated = ssh_remote.validate_ssh_config({**raw, "remotePath": ""})
+        private_key = (
+            ssh_remote.validate_private_key(raw["privateKey"])
+            if raw.get("privateKey")
+            else None
+        )
+        passphrase = (
+            ssh_remote.validate_passphrase(raw["passphrase"])
+            if raw.get("passphrase")
+            else None
+        )
+        listing = ssh_remote.browse_remote_directory(
+            validated,
+            path = payload.path,
+            show_hidden = payload.showHidden,
+            private_key = private_key,
+            passphrase = passphrase,
+            project_id = payload.projectId if raw.get("keepSavedSecrets") else None,
+        )
+    except ssh_remote.SshConfigError as exc:
+        raise HTTPException(status_code = 400, detail = str(exc)) from exc
+    except ssh_remote.SshRemoteError as exc:
+        raise HTTPException(status_code = 400, detail = str(exc)) from exc
+    return SshBrowseResponse(**listing)
+
+
+def _apply_ssh_working_folder(project_id: str, ssh_input: SshWorkingFolderInput) -> dict:
+    from core import ssh_remote
+
+    raw = ssh_input.model_dump()
+    uses_local = raw.get("authMethod") in ("key_path", "ssh_config", "agent")
+    _require_ssh_access(uses_local_files = uses_local)
+    try:
+        validated = ssh_remote.validate_ssh_config(raw)
+        if not validated.get("remotePath"):
+            raise ssh_remote.SshConfigError("Remote folder path is required.")
+        private_key = (
+            ssh_remote.validate_private_key(raw["privateKey"])
+            if raw.get("privateKey")
+            else None
+        )
+        passphrase = (
+            ssh_remote.validate_passphrase(raw["passphrase"])
+            if raw.get("passphrase")
+            else None
+        )
+    except ssh_remote.SshConfigError as exc:
+        raise HTTPException(status_code = 400, detail = str(exc)) from exc
+
+    keep = bool(raw.get("keepSavedSecrets"))
+    saved_key, saved_pass = ssh_remote.get_project_ssh_secrets(project_id) if keep else (None, None)
+    test_key = private_key if private_key is not None else saved_key
+    test_pass = (
+        None
+        if raw.get("clearPassphrase")
+        else (passphrase if passphrase is not None else saved_pass)
+    )
+    if validated["authMethod"] == "key_content" and not test_key:
+        raise HTTPException(status_code = 400, detail = "SSH private key is required.")
+
+    probe = ssh_remote.test_connection(
+        validated,
+        private_key = test_key,
+        passphrase = test_pass,
+        project_id = project_id if keep else None,
+    )
+    if not probe.get("ok"):
+        raise HTTPException(
+            status_code = 400,
+            detail = probe.get("error") or "Could not connect to the remote SSH folder.",
+        )
+
+    resolved_path = probe.get("resolvedPath") or validated["remotePath"]
+    validated["remotePath"] = resolved_path
+
+    # Persist encrypted secrets only after connection check passes.
+    ssh_remote.save_project_ssh_secrets(
+        project_id,
+        private_key = private_key,
+        passphrase = passphrase,
+        clear_private_key = (validated["authMethod"] != "key_content"),
+        clear_passphrase = bool(raw.get("clearPassphrase")),
+    )
+    ssh_remote.set_cached_remote_git_branch(project_id, probe.get("gitBranch"))
+    uri = ssh_remote.format_ssh_uri(validated)
+    project = set_chat_project_remote_working_folder(project_id, validated, uri)
+    if project is None:
+        ssh_remote.delete_project_ssh_secrets(project_id)
+        raise HTTPException(status_code = 404, detail = f"Project {project_id} not found")
+    return project
 
 
 @router.put("/projects/{project_id}/working-folder", response_model = ChatProject)
@@ -1751,6 +2030,11 @@ def set_project_working_folder(
     payload: ChatProjectWorkingFolder,
     current_subject: str = Depends(get_current_subject),
 ):
+    if payload.ssh is not None:
+        if get_chat_project(project_id) is None:
+            raise HTTPException(status_code = 404, detail = f"Project {project_id} not found")
+        project = _apply_ssh_working_folder(project_id, payload.ssh)
+        return _project_out(project)
     if not is_owner_context():
         raise HTTPException(status_code = 403, detail = "Only the owner can use a local folder.")
     if get_chat_project(project_id) is None:
@@ -1762,6 +2046,9 @@ def set_project_working_folder(
             else _resolve_server_working_folder(payload.server_path or "")
         )
         project = set_chat_project_working_folder(project_id, path, identity)
+        from core import ssh_remote
+
+        ssh_remote.delete_project_ssh_secrets(project_id)
     except HTTPException:
         raise
     except Exception as exc:
@@ -1784,6 +2071,9 @@ def clear_project_working_folder(
 ):
     # The user's folder is never touched.
     project = set_chat_project_working_folder(project_id, None)
+    from core import ssh_remote
+
+    ssh_remote.delete_project_ssh_secrets(project_id)
     if project is None:
         raise HTTPException(status_code = 404, detail = f"Project {project_id} not found")
     return _project_out(project)
@@ -1807,6 +2097,13 @@ def _project_files_root(project_id: str) -> tuple[str, bool]:
     )
 
 
+def _project_remote_ssh(project_id: str) -> Optional[dict]:
+    project = get_chat_project(project_id)
+    if project is None:
+        raise HTTPException(status_code = 404, detail = f"Project {project_id} not found")
+    return available_project_remote_config(project)
+
+
 @router.get("/projects/{project_id}/files", response_model = ProjectFileListing)
 def list_project_files(
     project_id: str,
@@ -1818,6 +2115,22 @@ def list_project_files(
     from core import project_files
     from core.inference.tools import _INTERNAL_SANDBOX_FILES
     from utils.paths.folder_info import tilde_path
+
+    remote_cfg = _project_remote_ssh(project_id)
+    if remote_cfg is not None:
+        from core import ssh_remote
+
+        try:
+            listing = ssh_remote.list_remote_directory(
+                remote_cfg, project_id, path, show_hidden = show_hidden
+            )
+        except project_files.ProjectPathError as exc:
+            raise HTTPException(status_code = 404, detail = "Folder not found") from exc
+        except ssh_remote.SshRemoteError as exc:
+            raise HTTPException(status_code = 502, detail = str(exc)) from exc
+        return ProjectFileListing(
+            root = ssh_remote.format_ssh_display(remote_cfg), chosen = True, **listing
+        )
 
     root, chosen = _project_files_root(project_id)
     try:
@@ -1843,6 +2156,17 @@ def search_project_files(
     """Files in the project's folder whose relative path matches q, best match first."""
     from core import project_files
 
+    remote_cfg = _project_remote_ssh(project_id)
+    if remote_cfg is not None:
+        from core import ssh_remote
+
+        try:
+            return ProjectFileSearch(
+                **ssh_remote.search_remote_files(remote_cfg, project_id, q, limit)
+            )
+        except ssh_remote.SshRemoteError as exc:
+            raise HTTPException(status_code = 502, detail = str(exc)) from exc
+
     root, _ = _project_files_root(project_id)
     return ProjectFileSearch(**project_files.search_files(root, q, limit))
 
@@ -1851,6 +2175,12 @@ def search_project_files(
 def get_project_changes(project_id: str, current_subject: str = Depends(get_current_subject)):
     """Changed files when the project's folder is the root of a git repository."""
     from core import project_files
+
+    remote_cfg = _project_remote_ssh(project_id)
+    if remote_cfg is not None:
+        from core import ssh_remote
+
+        return ProjectChanges(**ssh_remote.git_remote_changes(remote_cfg, project_id))
 
     root, _ = _project_files_root(project_id)
     return ProjectChanges(**project_files.git_changes(root))
@@ -1916,6 +2246,12 @@ async def delete_project(
     )
     _cancel_active_generations(member_ids)
     # before any workspace work: the row is already gone.
+    try:
+        from core import ssh_remote
+
+        await run_in_threadpool(ssh_remote.delete_project_ssh_secrets, project_id)
+    except Exception:  # noqa: BLE001 - secret cleanup must not block project deletion
+        logger.warning("failed to delete SSH secrets for project %s", project_id, exc_info = True)
     try:
         await run_in_threadpool(_delete_project_rag_sources, project_id)
     except Exception:  # noqa: BLE001 - source cleanup must not block project deletion

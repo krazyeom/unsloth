@@ -1593,12 +1593,113 @@ export async function setChatProjectWorkingFolderPath(
   return project;
 }
 
-export async function getProjectFolderAccess(): Promise<{
+export async function setChatProjectWorkingFolderSsh(
+  projectId: string,
+  ssh: import("../types").SshWorkingFolderInput,
+): Promise<ProjectRecord> {
+  const response = await authFetch(
+    `/api/chat/projects/${encodeURIComponent(projectId)}/working-folder`,
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ssh }),
+    },
+  );
+  const project = await parseJsonOrThrow<ProjectRecord>(response);
+  notifyChatProjectsUpdated();
+  return project;
+}
+
+export type ProjectFolderAccess = {
   serverPath: boolean;
-}> {
+  ssh: boolean;
+  sshLocalConfig: boolean;
+};
+
+export async function getProjectFolderAccess(): Promise<ProjectFolderAccess> {
   const response = await authFetch("/api/chat/project-folder-access");
-  const body = await parseJsonOrThrow<{ serverPath?: unknown }>(response);
-  return { serverPath: body?.serverPath === true };
+  const body = await parseJsonOrThrow<{
+    serverPath?: unknown;
+    ssh?: unknown;
+    sshLocalConfig?: unknown;
+  }>(response);
+  return {
+    serverPath: body?.serverPath === true,
+    ssh: body?.ssh === true,
+    sshLocalConfig: body?.sshLocalConfig === true,
+  };
+}
+
+export type SshLocalHostEntry = {
+  alias: string;
+  host: string;
+  username?: string | null;
+  port: number;
+  keyPath?: string | null;
+};
+
+export type SshLocalConfigResponse = {
+  hasSshBinary: boolean;
+  hasSshAgent: boolean;
+  hosts: SshLocalHostEntry[];
+  keyPaths: string[];
+};
+
+export type SshTestResponse = {
+  ok: boolean;
+  resolvedPath?: string | null;
+  homeDir?: string | null;
+  exists?: boolean | null;
+  isDir?: boolean | null;
+  writable?: boolean | null;
+  isGitRepo?: boolean | null;
+  gitBranch?: string | null;
+  osName?: string | null;
+  hasPython3?: boolean | null;
+  hasGit?: boolean | null;
+  error?: string | null;
+};
+
+export type SshBrowseResponse = {
+  path: string;
+  parent?: string | null;
+  home: string;
+  entries: Array<{ name: string; kind: "dir"; hidden?: boolean }>;
+  truncated: boolean;
+};
+
+export async function getLocalSshConfig(): Promise<SshLocalConfigResponse> {
+  const response = await authFetch("/api/chat/ssh/local-config");
+  return parseJsonOrThrow<SshLocalConfigResponse>(response);
+}
+
+export async function testSshConnection(
+  config: import("../types").SshWorkingFolderInput,
+  projectId?: string | null,
+): Promise<SshTestResponse> {
+  const response = await authFetch("/api/chat/ssh/test", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ config, projectId: projectId ?? undefined }),
+  });
+  return parseJsonOrThrow<SshTestResponse>(response);
+}
+
+export async function browseSshFolder(
+  config: import("../types").SshWorkingFolderInput,
+  options: { path?: string; showHidden?: boolean; projectId?: string | null } = {},
+): Promise<SshBrowseResponse> {
+  const response = await authFetch("/api/chat/ssh/browse", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      config,
+      path: options.path || undefined,
+      showHidden: Boolean(options.showHidden),
+      projectId: options.projectId ?? undefined,
+    }),
+  });
+  return parseJsonOrThrow<SshBrowseResponse>(response);
 }
 
 /** Member thread ids whose sandbox still holds files, from the route. */

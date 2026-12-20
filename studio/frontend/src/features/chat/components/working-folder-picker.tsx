@@ -19,10 +19,12 @@ import {
   FOLDER_ROW_CLASS,
 } from "@/features/rag/components/linked-folders-manager";
 import { Folder02Icon } from "@/lib/folder-icons";
-import { Alert02Icon, GitBranchIcon } from "@hugeicons/core-free-icons";
+import { Alert02Icon, ComputerTerminal01Icon, GitBranchIcon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { Suspense, lazy, useEffect, useRef, useState } from "react";
-import { getProjectFolderAccess } from "../api/chat-api";
+import { type ProjectFolderAccess, getProjectFolderAccess } from "../api/chat-api";
+import type { SshWorkingFolderConfig } from "../types";
+import type { SshFolderSelection } from "./ssh-folder-dialog";
 
 const FolderBrowser = lazy(() =>
   import(
@@ -30,39 +32,53 @@ const FolderBrowser = lazy(() =>
   ).then((module) => ({ default: module.FolderBrowser })),
 );
 
+const SshFolderDialog = lazy(() =>
+  import("./ssh-folder-dialog").then((module) => ({
+    default: module.SshFolderDialog,
+  })),
+);
+
 export type ServerFolderSelection = { serverPath: string; displayName: string };
+export type { SshFolderSelection };
 export type WorkingFolderSelection =
   | NativeDocumentFolderSelection
-  | ServerFolderSelection;
+  | ServerFolderSelection
+  | SshFolderSelection;
 
-let serverPickAllowed: Promise<boolean> | null = null;
+let folderAccessPromise: Promise<ProjectFolderAccess> | null = null;
 
-function useServerFolderPick(enabled: boolean): boolean {
-  const [allowed, setAllowed] = useState(false);
+function useProjectFolderAccess(enabled: boolean): ProjectFolderAccess {
+  const [access, setAccess] = useState<ProjectFolderAccess>({
+    serverPath: false,
+    ssh: false,
+    sshLocalConfig: false,
+  });
   useEffect(() => {
     if (!enabled) return;
     let live = true;
-    serverPickAllowed ??= getProjectFolderAccess().then(
-      (access) => access.serverPath,
-      () => {
-        serverPickAllowed = null;
-        return false;
-      },
-    );
-    void serverPickAllowed.then((value) => {
-      if (live) setAllowed(value);
+    folderAccessPromise ??= getProjectFolderAccess().catch(() => {
+      folderAccessPromise = null;
+      return { serverPath: false, ssh: false, sshLocalConfig: false };
+    });
+    void folderAccessPromise.then((value) => {
+      if (live) setAccess(value);
     });
     return () => {
       live = false;
     };
   }, [enabled]);
-  return enabled && allowed;
+  return enabled ? access : { serverPath: false, ssh: false, sshLocalConfig: false };
+}
+
+function useServerFolderPick(enabled: boolean): boolean {
+  return useProjectFolderAccess(enabled).serverPath;
 }
 
 export type WorkingFolderDetail = {
   path?: string | null;
   branch?: string | null;
   problem?: string | null;
+  isRemote?: boolean;
 };
 
 export function WorkingFolderPicker({
@@ -72,6 +88,8 @@ export function WorkingFolderPicker({
   needsReselect = false,
   onPendingChange,
   detail,
+  projectId,
+  remoteConfig,
 }: {
   value: string | null;
   onChange: (value: WorkingFolderSelection | null) => void | Promise<void>;
@@ -79,6 +97,8 @@ export function WorkingFolderPicker({
   needsReselect?: boolean;
   onPendingChange?: (pending: boolean) => void;
   detail?: WorkingFolderDetail;
+  projectId?: string | null;
+  remoteConfig?: SshWorkingFolderConfig | null;
 }) {
   const t = useT();
   const isOwner = useIsAccountOwner();
@@ -94,11 +114,17 @@ export function WorkingFolderPicker({
   }, []);
   const native = isTauri && supported && isOwner;
   const browse = useServerFolderPick(!isTauri && isOwner);
+  const access = useProjectFolderAccess(isOwner);
+  const sshAvailable = isOwner && access.ssh;
   const available = native || browse;
   const [browsing, setBrowsing] = useState(false);
+  const [sshOpen, setSshOpen] = useState(false);
 
-  async function change(choose: boolean, picked?: ServerFolderSelection) {
-    if ((choose && !available) || disabled || pending.current) return;
+  async function change(
+    choose: boolean,
+    picked?: ServerFolderSelection | SshFolderSelection,
+  ) {
+    if ((choose && !available && !picked) || disabled || pending.current) return;
     if (choose && !native && !picked) {
       setBrowsing(true);
       return;
@@ -144,7 +170,13 @@ export function WorkingFolderPicker({
       >
         <div className={FOLDER_ROW_CLASS}>
           <HugeiconsIcon
-            icon={problem ? Alert02Icon : Folder02Icon}
+            icon={
+              problem
+                ? Alert02Icon
+                : chosen && detail?.isRemote
+                  ? ComputerTerminal01Icon
+                  : Folder02Icon
+            }
             strokeWidth={1.75}
             className={cn(
               "size-4 shrink-0",
@@ -174,7 +206,9 @@ export function WorkingFolderPicker({
             ) : (
               <span className="truncate text-ui-12 text-muted-foreground">
                 {chosen
-                  ? t("projectDialog.workingFolder.chosenHint")
+                  ? detail?.isRemote
+                    ? t("projectDialog.workingFolder.sshHint")
+                    : t("projectDialog.workingFolder.chosenHint")
                   : t("projectDialog.workingFolder.managedHint")}
               </span>
             )}
@@ -238,6 +272,25 @@ export function WorkingFolderPicker({
               {t("projectDialog.workingFolder.useManaged")}
             </Button>
           )}
+          {sshAvailable && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="shrink-0"
+              disabled={disabled || picking}
+              onClick={() => setSshOpen(true)}
+            >
+              <HugeiconsIcon
+                icon={ComputerTerminal01Icon}
+                strokeWidth={1.75}
+                className="mr-1.5 size-3.5"
+              />
+              {detail?.isRemote
+                ? t("projectDialog.workingFolder.sshEdit")
+                : t("projectDialog.workingFolder.sshAdd")}
+            </Button>
+          )}
           <Button
             type="button"
             variant="dark"
@@ -254,7 +307,7 @@ export function WorkingFolderPicker({
           </Button>
         </div>
       </div>
-      {(needsReselect || !available) && (
+      {(needsReselect || (!available && !sshAvailable)) && (
         <p
           className="px-1 text-ui-11 text-muted-foreground"
           role={needsReselect ? "alert" : undefined}
@@ -290,6 +343,20 @@ export function WorkingFolderPicker({
             description={t("projectDialog.workingFolder.browserDescription")}
             confirmLabel={t("projectDialog.workingFolder.browserConfirm")}
             showModelHints={false}
+          />
+        </Suspense>
+      )}
+      {sshOpen && (
+        <Suspense fallback={null}>
+          <SshFolderDialog
+            open={true}
+            onOpenChange={setSshOpen}
+            projectId={projectId}
+            initialConfig={remoteConfig}
+            allowLocalConfig={access.sshLocalConfig}
+            onSelect={async (selection) => {
+              await change(true, selection);
+            }}
           />
         </Suspense>
       )}

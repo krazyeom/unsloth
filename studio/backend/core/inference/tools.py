@@ -12143,10 +12143,35 @@ def _project_workdir_for(session_id: "str | None") -> "str | None":
     return _get_project_workdir(session_id)
 
 
+def _remote_project_for_session(session_id: "str | None") -> "tuple[str, dict] | None":
+    """(project_id, remote_config) when this session's project uses an SSH remote folder."""
+    if not session_id or not session_id.startswith(_PROJECT_SESSION_PREFIX):
+        return None
+    if not is_owner_context():
+        return None
+    project_id = session_id[len(_PROJECT_SESSION_PREFIX) :]
+    if not project_id:
+        return None
+    try:
+        from storage.studio_db import available_project_remote_config, get_chat_project
+
+        project = get_chat_project(project_id)
+        if not project or project.get("archived"):
+            return None
+        cfg = available_project_remote_config(project)
+        if cfg is not None:
+            return project_id, cfg
+    except Exception:
+        logger.debug("Failed to resolve remote SSH config for %s", session_id, exc_info = True)
+    return None
+
+
 def session_runs_in_user_folder(session_id: "str | None") -> bool:
     """Whether this session's code tools run in the owner's chosen project folder, resolved as the executor does."""
     if not session_id or not session_id.startswith(_PROJECT_SESSION_PREFIX):
         return False
+    if _remote_project_for_session(session_id) is not None:
+        return True
     try:
         from storage.studio_db import available_project_working_folder, get_chat_project
 
@@ -16349,6 +16374,40 @@ def execute_tool(
             output_callback = output_callback,
         )
         return _fit_result_to_room(result, name)
+    # Remote SSH working folder: route terminal, python, and edit_file to the remote host.
+    if name in ("python", "terminal", "edit_file"):
+        remote = _remote_project_for_session(session_id)
+        if remote is not None:
+            from core import ssh_remote
+
+            remote_project_id, remote_cfg = remote
+            with _session_in_flight(session_id):
+                if name == "python":
+                    result = ssh_remote.run_remote_python(
+                        remote_cfg,
+                        remote_project_id,
+                        arguments.get("code", ""),
+                        timeout = effective_timeout or ssh_remote.DEFAULT_EXEC_TIMEOUT_S,
+                        cancel_event = cancel_event,
+                        output_callback = output_callback,
+                    )
+                    return _fit_result_to_room(_defuse_sentinels(result), name)
+                if name == "terminal":
+                    result = ssh_remote.run_remote_terminal(
+                        remote_cfg,
+                        remote_project_id,
+                        arguments.get("command", ""),
+                        timeout = effective_timeout or ssh_remote.DEFAULT_EXEC_TIMEOUT_S,
+                        cancel_event = cancel_event,
+                        output_callback = output_callback,
+                    )
+                    return _fit_result_to_room(_defuse_sentinels(result), name)
+                result = ssh_remote.edit_remote_file(
+                    remote_cfg,
+                    remote_project_id,
+                    arguments,
+                )
+                return _fit_result_to_room(_defuse_sentinels(result), name)
     if name in ("python", "terminal") and background_tasks and thread_id:
         return _run_code_tool_backgroundable(
             name,

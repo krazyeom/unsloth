@@ -222,5 +222,21 @@ def agents_md_text(project: Optional[dict]) -> str:
     limit = max_agents_md_bytes()
     # Studio's own file only: other tools' ~/.claude or ~/.codex rules would change existing chats.
     global_sources = [((global_agents_md_path(),), None)] if memory_enabled() else []
-    parts = [_capped(global_sources, limit), _capped(_project_sources(project), limit)]
+    project_text = _capped(_project_sources(project), limit)
+    if project and not project.get("archived") and is_owner_context():
+        from storage.studio_db import available_project_remote_config
+
+        remote_cfg = available_project_remote_config(project)
+        if remote_cfg is not None:
+            from core import ssh_remote
+
+            found = ssh_remote.read_remote_agents_md(remote_cfg, project["id"], limit = limit)
+            if found:
+                name, body = found
+                label = f"{ssh_remote.format_ssh_display(remote_cfg).rstrip('/')}/{name}"
+                remote_section = f"# Source: {label}\n\n{body}"
+                project_text = (
+                    f"{project_text}\n\n{remote_section}" if project_text else remote_section
+                )
+    parts = [_capped(global_sources, limit), project_text]
     return "\n\n".join(part for part in parts if part)

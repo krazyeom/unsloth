@@ -28,6 +28,7 @@ import { ProjectIcon } from "@/lib/project-icon";
 import {
   setChatProjectWorkingFolder,
   setChatProjectWorkingFolderPath,
+  setChatProjectWorkingFolderSsh,
 } from "../api/chat-api";
 import {
   renameChatProject,
@@ -67,9 +68,11 @@ function ProjectWorkingFolder({
 
   async function apply(selection: WorkingFolderSelection | null) {
     setSaved(
-      selection && "serverPath" in selection
-        ? await setChatProjectWorkingFolderPath(project.id, selection.serverPath)
-        : await setChatProjectWorkingFolder(project.id, selection?.token ?? null),
+      selection && "ssh" in selection
+        ? await setChatProjectWorkingFolderSsh(project.id, selection.ssh)
+        : selection && "serverPath" in selection
+          ? await setChatProjectWorkingFolderPath(project.id, selection.serverPath)
+          : await setChatProjectWorkingFolder(project.id, selection?.token ?? null),
     );
   }
 
@@ -81,6 +84,8 @@ function ProjectWorkingFolder({
         onChange={apply}
         disabled={disabled}
         onPendingChange={onPendingChange}
+        projectId={project.id}
+        remoteConfig={saved.remoteConfig ?? null}
       />
       {folder.chosen ? chosenFolderOptions : null}
     </div>

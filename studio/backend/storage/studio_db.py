@@ -538,6 +538,8 @@ def _ensure_schema(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE chat_projects ADD COLUMN working_folder_identity TEXT")
     if "working_folder_stable_identity" not in chat_project_cols:
         conn.execute("ALTER TABLE chat_projects ADD COLUMN working_folder_stable_identity TEXT")
+    if "remote_config" not in chat_project_cols:
+        conn.execute("ALTER TABLE chat_projects ADD COLUMN remote_config TEXT")
     # Off by default: a chosen folder runs its tools on the host unless the owner opts back into the OS sandbox.
     if "sandbox_working_folder" not in chat_project_cols:
         conn.execute(
@@ -2627,6 +2629,7 @@ def _chat_project_from_row(row: sqlite3.Row) -> dict:
         "workingFolder": data.get("working_folder") or None,
         "workingFolderIdentity": identity or None,
         "workingFolderStableIdentity": stable_identity if anchor == identity else None,
+        "remoteConfig": _json_loads(data.get("remote_config"), None),
         "sandboxWorkingFolder": bool(data.get("sandbox_working_folder")),
         "memoryMode": data.get("memory_mode") or "default",
         "archived": bool(data["archived"]),
@@ -4071,7 +4074,7 @@ def set_chat_project_working_folder(
     try:
         conn.execute(
             "UPDATE chat_projects SET working_folder = ?, working_folder_identity = ?, "
-            "working_folder_stable_identity = ?, updated_at = ? WHERE id = ?",
+            "working_folder_stable_identity = ?, remote_config = NULL, updated_at = ? WHERE id = ?",
             (
                 path or None,
                 folder_identity,
@@ -4085,6 +4088,47 @@ def set_chat_project_working_folder(
         return _chat_project_from_row(row) if row is not None else None
     finally:
         conn.close()
+
+
+def set_chat_project_remote_working_folder(
+    id: str,
+    remote_config: dict,
+    working_folder_uri: str,
+) -> Optional[dict]:
+    """Attach an SSH remote working folder; clears any local working-folder identity."""
+    conn = get_connection()
+    try:
+        conn.execute(
+            "UPDATE chat_projects SET working_folder = ?, working_folder_identity = NULL, "
+            "working_folder_stable_identity = NULL, remote_config = ?, updated_at = ? WHERE id = ?",
+            (
+                working_folder_uri,
+                json.dumps(remote_config),
+                int(time.time() * 1000),
+                id,
+            ),
+        )
+        conn.commit()
+        row = conn.execute("SELECT * FROM chat_projects WHERE id = ?", (id,)).fetchone()
+        return _chat_project_from_row(row) if row is not None else None
+    finally:
+        conn.close()
+
+
+def get_project_remote_config(project: Optional[dict]) -> Optional[dict]:
+    cfg = (project or {}).get("remoteConfig")
+    return cfg if isinstance(cfg, dict) and cfg.get("host") and cfg.get("remotePath") else None
+
+
+def available_project_remote_config(project: Optional[dict]) -> Optional[dict]:
+    """Remote SSH folder config when owner and not blocked by API full-access policy."""
+    if not is_owner_context():
+        return None
+    from auth.policy import api_full_access_refused
+
+    if api_full_access_refused():
+        return None
+    return get_project_remote_config(project)
 
 
 def find_chat_project_by_working_folder(path: str) -> Optional[dict]:
@@ -4104,6 +4148,9 @@ def find_chat_project_by_working_folder(path: str) -> Optional[dict]:
 
 
 def _working_folder_state(project: Optional[dict]) -> tuple[Optional[str], Optional[str]]:
+    if get_project_remote_config(project) is not None:
+        # Remote SSH folders are never probed with local os.lstat; tools dispatch over SSH.
+        return "ok", None
     path = (project or {}).get("workingFolder")
     if not path:
         return None, None

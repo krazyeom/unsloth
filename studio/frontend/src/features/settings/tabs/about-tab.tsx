@@ -412,6 +412,17 @@ export function AboutTab() {
         </SettingsRow>
       </SettingsSection>
 
+      <SettingsSection title={t("settings.about.customFeatures.sectionTitle")}>
+        <SettingsRow
+          label={t("settings.about.customFeatures.sshFolderLabel")}
+          description={t("settings.about.customFeatures.sshFolderDescription")}
+        >
+          <span className="font-mono text-xs font-medium text-muted-foreground">
+            {t("settings.about.customFeatures.author")}
+          </span>
+        </SettingsRow>
+      </SettingsSection>
+
       {!isTauri && (
         <SettingsSection danger={true} title={t("settings.about.dangerZone")}>
           <SettingsRow

@@ -12,6 +12,7 @@ export type ProjectFolderState = {
   path: string | null;
   branch: string | null;
   problem: string | null;
+  isRemote?: boolean;
 };
 
 type FolderFields = Pick<
@@ -20,6 +21,7 @@ type FolderFields = Pick<
   | "workingFolderStatus"
   | "workingFolderDisplay"
   | "workingFolderBranch"
+  | "remoteConfig"
   | "sandboxPath"
 >;
 
@@ -34,16 +36,19 @@ export function projectFolderState(project: FolderFields): ProjectFolderState {
       path: managed,
       branch: null,
       problem: null,
+      isRemote: false,
     };
   }
   const status = project.workingFolderStatus ?? "ok";
   const unavailable = status !== "ok";
+  const isRemote = Boolean(project.remoteConfig) || folder.startsWith("ssh://");
   return {
     chosen: true,
     unavailable,
     label: project.workingFolderDisplay ?? folder,
     path: folder,
     branch: unavailable ? null : (project.workingFolderBranch ?? null),
+    isRemote,
     problem: !unavailable
       ? null
       : status === "replaced"

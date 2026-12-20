@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import type { NativeDocumentFolderSelection } from "@/features/native-intents";
 import {
   type ServerFolderSelection,
+  type SshFolderSelection,
   WorkingFolderPicker,
 } from "./working-folder-picker";
 import {
@@ -38,6 +39,7 @@ import {
   notifyChatProjectsUpdated,
   setChatProjectWorkingFolder,
   setChatProjectWorkingFolderPath,
+  setChatProjectWorkingFolderSsh,
 } from "../api/chat-api";
 import { createChatProject } from "../hooks/use-chat-projects";
 import { updateStoredChatProject } from "../utils/chat-history-storage";
@@ -82,6 +84,7 @@ export function NewProjectDialog({
   const [serverFolder, setServerFolder] = useState<ServerFolderSelection | null>(
     null,
   );
+  const [sshFolder, setSshFolder] = useState<SshFolderSelection | null>(null);
   const [pickingWorkingFolder, setPickingWorkingFolder] = useState(false);
   const [needsReselect, setNeedsReselect] = useState(false);
   const [createdProject, setCreatedProject] = useState<ProjectRecord | null>(
@@ -144,6 +147,7 @@ export function NewProjectDialog({
     setMemoryMode("default");
     setWorkingFolder(null);
     setServerFolder(null);
+    setSshFolder(null);
     setPickingWorkingFolder(false);
     setNeedsReselect(false);
     setCreatedProject(null);
@@ -209,6 +213,18 @@ export function NewProjectDialog({
           // The project exists now, so unlock the picker: a retry would send the rejected path again.
           setNeedsReselect(true);
           throw pathError;
+        }
+        setCreatedProject(project);
+      }
+      if (sshFolder) {
+        try {
+          project = await setChatProjectWorkingFolderSsh(
+            project.id,
+            sshFolder.ssh,
+          );
+        } catch (sshError) {
+          setNeedsReselect(true);
+          throw sshError;
         }
         setCreatedProject(project);
       }
@@ -302,12 +318,31 @@ export function NewProjectDialog({
           />
         </div>
         <WorkingFolderPicker
-          value={serverFolder?.serverPath ?? workingFolder?.displayName ?? null}
-          detail={serverFolder ? { path: serverFolder.serverPath } : undefined}
+          value={
+            sshFolder?.displayName ??
+            serverFolder?.serverPath ??
+            workingFolder?.displayName ??
+            null
+          }
+          detail={
+            sshFolder
+              ? {
+                  path: sshFolder.displayName,
+                  branch: sshFolder.branch ?? null,
+                  isRemote: true,
+                }
+              : serverFolder
+                ? { path: serverFolder.serverPath }
+                : undefined
+          }
           onChange={(value) => {
+            const bySsh = value && "ssh" in value ? value : null;
             const byPath = value && "serverPath" in value ? value : null;
+            setSshFolder(bySsh);
             setServerFolder(byPath);
-            setWorkingFolder(byPath ? null : (value as typeof workingFolder));
+            setWorkingFolder(
+              bySsh || byPath ? null : (value as typeof workingFolder),
+            );
             setNeedsReselect(false);
           }}
           disabled={busy || (!!createdProject && !needsReselect)}
