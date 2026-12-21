@@ -59,9 +59,19 @@ class SshRemoteValidationTests(unittest.TestCase):
             {"host": "-oProxyCommand=id", "username": "u", "authMethod": "agent"},
             {"host": "example.com", "username": "-root", "authMethod": "agent"},
             {"host": "example.com", "username": "u", "port": 70000, "authMethod": "agent"},
-            {"host": "example.com", "username": "u", "authMethod": "key_path", "keyPath": "-i/etc/passwd"},
+            {
+                "host": "example.com",
+                "username": "u",
+                "authMethod": "key_path",
+                "keyPath": "-i/etc/passwd",
+            },
             {"host": "example.com", "username": "u", "authMethod": "key_path"},
-            {"host": "example.com", "username": "u", "authMethod": "agent", "remotePath": "relative/path"},
+            {
+                "host": "example.com",
+                "username": "u",
+                "authMethod": "agent",
+                "remotePath": "relative/path",
+            },
             {"host": "example.com\nfoo", "username": "u", "authMethod": "agent"},
         ]
         for bad in bad_configs:

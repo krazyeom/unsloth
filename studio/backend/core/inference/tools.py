@@ -16379,7 +16379,6 @@ def execute_tool(
         remote = _remote_project_for_session(session_id)
         if remote is not None:
             from core import ssh_remote
-
             remote_project_id, remote_cfg = remote
             with _session_in_flight(session_id):
                 if name == "python":

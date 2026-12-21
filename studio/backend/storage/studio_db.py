@@ -4091,9 +4091,7 @@ def set_chat_project_working_folder(
 
 
 def set_chat_project_remote_working_folder(
-    id: str,
-    remote_config: dict,
-    working_folder_uri: str,
+    id: str, remote_config: dict, working_folder_uri: str
 ) -> Optional[dict]:
     """Attach an SSH remote working folder; clears any local working-folder identity."""
     conn = get_connection()

@@ -100,7 +100,9 @@ def validate_ssh_config(raw: dict[str, Any]) -> dict[str, Any]:
         raise SshConfigError("Invalid SSH host or IP address.")
 
     if host_alias is not None:
-        if host_alias.startswith("-") or not (_ALIAS_RE.match(host_alias) or _HOST_RE.match(host_alias)):
+        if host_alias.startswith("-") or not (
+            _ALIAS_RE.match(host_alias) or _HOST_RE.match(host_alias)
+        ):
             raise SshConfigError("Invalid SSH host alias.")
 
     port_raw = raw.get("port", 22)
@@ -216,7 +218,6 @@ def save_project_ssh_secrets(
     clear_passphrase: bool = False,
 ) -> None:
     from storage.credential_secrets import delete_secret, upsert_secret
-
     if clear_private_key:
         delete_secret(SSH_PRIVATE_KEY_KIND, project_id)
     elif private_key is not None:
@@ -231,7 +232,6 @@ def save_project_ssh_secrets(
 def delete_project_ssh_secrets(project_id: str) -> None:
     try:
         from storage.credential_secrets import delete_secret
-
         delete_secret(SSH_PRIVATE_KEY_KIND, project_id)
         delete_secret(SSH_KEY_PASSPHRASE_KIND, project_id)
     except Exception:
@@ -250,7 +250,6 @@ def get_project_ssh_secrets(project_id: str) -> tuple[Optional[str], Optional[st
 def get_project_ssh_secret_flags(project_id: str) -> dict[str, bool]:
     try:
         from storage.credential_secrets import secret_row_exists
-
         return {
             "hasPrivateKey": secret_row_exists(SSH_PRIVATE_KEY_KIND, project_id),
             "hasPassphrase": secret_row_exists(SSH_KEY_PASSPHRASE_KIND, project_id),
@@ -461,11 +460,16 @@ def _run_ssh(
         argv: list[str] = [
             ssh_bin,
             "-T",
-            "-o", f"ConnectTimeout={DEFAULT_CONNECT_TIMEOUT_S}",
-            "-o", "ServerAliveInterval=15",
-            "-o", "ServerAliveCountMax=2",
-            "-o", "LogLevel=ERROR",
-            "-o", f"StrictHostKeyChecking={cfg.get('strictHostKeyChecking') or 'accept-new'}",
+            "-o",
+            f"ConnectTimeout={DEFAULT_CONNECT_TIMEOUT_S}",
+            "-o",
+            "ServerAliveInterval=15",
+            "-o",
+            "ServerAliveCountMax=2",
+            "-o",
+            "LogLevel=ERROR",
+            "-o",
+            f"StrictHostKeyChecking={cfg.get('strictHostKeyChecking') or 'accept-new'}",
         ]
 
         env = os.environ.copy()
@@ -487,9 +491,12 @@ def _run_ssh(
             sock = _control_socket_path(cfg, project_id)
             if sock:
                 argv += [
-                    "-o", "ControlMaster=auto",
-                    "-o", "ControlPersist=120",
-                    "-o", f"ControlPath={sock}",
+                    "-o",
+                    "ControlMaster=auto",
+                    "-o",
+                    "ControlPersist=120",
+                    "-o",
+                    f"ControlPath={sock}",
                 ]
 
         if auth_method == "key_content":
@@ -520,9 +527,7 @@ def _run_ssh(
             if cfg.get("port") and cfg["port"] != 22:
                 argv += ["-p", str(cfg["port"])]
             target = (
-                f"{cfg['username']}@{cfg['hostAlias']}"
-                if cfg.get("username")
-                else cfg["hostAlias"]
+                f"{cfg['username']}@{cfg['hostAlias']}" if cfg.get("username") else cfg["hostAlias"]
             )
 
         argv += ["--", target, remote_command]
@@ -539,6 +544,7 @@ def _run_ssh(
 
         proc = subprocess.Popen(argv, **popen_kwargs)
         if stdin_bytes is not None and proc.stdin is not None:
+
             def _write_stdin() -> None:
                 try:
                     proc.stdin.write(stdin_bytes)
@@ -585,8 +591,12 @@ def _run_ssh(
                 except OSError:
                     pass
 
-        t_out = threading.Thread(target = _read_stream, args = (proc.stdout, stdout_chunks, True), daemon = True)
-        t_err = threading.Thread(target = _read_stream, args = (proc.stderr, stderr_chunks, False), daemon = True)
+        t_out = threading.Thread(
+            target = _read_stream, args = (proc.stdout, stdout_chunks, True), daemon = True
+        )
+        t_err = threading.Thread(
+            target = _read_stream, args = (proc.stderr, stderr_chunks, False), daemon = True
+        )
         t_out.start()
         t_err.start()
 
@@ -632,11 +642,7 @@ def _run_remote_python_json(
     timeout: float = DEFAULT_OP_TIMEOUT_S,
 ) -> dict[str, Any]:
     """Run a self-contained Python helper on the remote host with JSON payload via stdin."""
-    wrapper = (
-        "import json, sys\n"
-        "_PAYLOAD = json.loads(sys.stdin.read() or '{}')\n"
-        + script
-    )
+    wrapper = "import json, sys\n_PAYLOAD = json.loads(sys.stdin.read() or '{}')\n" + script
     remote_cmd = f"command -v python3 >/dev/null 2>&1 && python3 -c {shlex.quote(wrapper)} || (echo '__UNSLOTH_NO_PY3__' >&2; exit 127)"
     rc, stdout, stderr, timed_out = _run_ssh(
         cfg,
@@ -889,8 +895,18 @@ print(json.dumps({"path": "/".join(parts), "entries": entries, "truncated": trun
 
 _SENSITIVE_NAMES = sorted(
     {
-        ".ssh", ".aws", ".kube", ".gnupg", ".env", ".git-credentials",
-        ".netrc", ".npmrc", ".pypirc", "credentials", "id_rsa", "id_ed25519",
+        ".ssh",
+        ".aws",
+        ".kube",
+        ".gnupg",
+        ".env",
+        ".git-credentials",
+        ".netrc",
+        ".npmrc",
+        ".pypirc",
+        "credentials",
+        "id_rsa",
+        "id_ed25519",
     }
 )
 
@@ -1212,9 +1228,9 @@ def run_remote_terminal(
     remote_path = cfg["remotePath"]
     wrapped = f"cd -- {shlex.quote(remote_path)} && ({command})"
     if remote_path.startswith("~/"):
-        wrapped = f"cd -- \"$HOME\"/{shlex.quote(remote_path[2:])} && ({command})"
+        wrapped = f'cd -- "$HOME"/{shlex.quote(remote_path[2:])} && ({command})'
     elif remote_path == "~":
-        wrapped = f"cd -- \"$HOME\" && ({command})"
+        wrapped = f'cd -- "$HOME" && ({command})'
     try:
         rc, stdout, stderr, timed_out = _run_ssh(
             cfg,
@@ -1246,7 +1262,7 @@ def run_remote_python(
     remote_path = cfg["remotePath"]
     cd_cmd = f"cd -- {shlex.quote(remote_path)}"
     if remote_path.startswith("~/"):
-        cd_cmd = f"cd -- \"$HOME\"/{shlex.quote(remote_path[2:])}"
+        cd_cmd = f'cd -- "$HOME"/{shlex.quote(remote_path[2:])}'
     elif remote_path == "~":
         cd_cmd = 'cd -- "$HOME"'
     wrapped = f"{cd_cmd} && python3 -u -"
@@ -1349,19 +1365,16 @@ print(json.dumps({"result": f"Edited {raw_path} ({applied} replacement(s))."}))
 """
 
 
-def edit_remote_file(
-    cfg: dict[str, Any],
-    project_id: str,
-    arguments: dict[str, Any],
-) -> str:
+def edit_remote_file(cfg: dict[str, Any], project_id: str, arguments: dict[str, Any]) -> str:
     raw_path = str((arguments or {}).get("path") or "").strip()
     parts = [part for part in raw_path.replace("\\", "/").split("/") if part]
     try:
         from utils.paths.sensitive import is_sensitive_path_component
-
         blocked = any(is_sensitive_path_component(part) for part in parts)
     except Exception:
-        blocked = any(part in _SENSITIVE_NAMES or part.lower() in _SENSITIVE_NAMES for part in parts)
+        blocked = any(
+            part in _SENSITIVE_NAMES or part.lower() in _SENSITIVE_NAMES for part in parts
+        )
     if blocked:
         return "Error: access to sensitive credential path is blocked."
     raw_edits = (arguments or {}).get("edits")

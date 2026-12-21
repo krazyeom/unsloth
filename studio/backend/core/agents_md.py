@@ -225,11 +225,9 @@ def agents_md_text(project: Optional[dict]) -> str:
     project_text = _capped(_project_sources(project), limit)
     if project and not project.get("archived") and is_owner_context():
         from storage.studio_db import available_project_remote_config
-
         remote_cfg = available_project_remote_config(project)
         if remote_cfg is not None:
             from core import ssh_remote
-
             found = ssh_remote.read_remote_agents_md(remote_cfg, project["id"], limit = limit)
             if found:
                 name, body = found
