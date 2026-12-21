@@ -1884,14 +1884,12 @@ def get_project_folder_access(current_subject: str = Depends(get_current_subject
 def get_local_ssh_config(current_subject: str = Depends(get_current_subject)):
     _require_ssh_access(uses_local_files = True)
     from core import ssh_remote
-
     return SshLocalConfigResponse(**ssh_remote.discover_local_ssh_config())
 
 
 @router.post("/ssh/test", response_model = SshTestResponse)
 def test_ssh_connection(
-    payload: SshTestRequest,
-    current_subject: str = Depends(get_current_subject),
+    payload: SshTestRequest, current_subject: str = Depends(get_current_subject)
 ):
     from core import ssh_remote
 
@@ -1901,14 +1899,10 @@ def test_ssh_connection(
     try:
         validated = ssh_remote.validate_ssh_config(raw)
         private_key = (
-            ssh_remote.validate_private_key(raw["privateKey"])
-            if raw.get("privateKey")
-            else None
+            ssh_remote.validate_private_key(raw["privateKey"]) if raw.get("privateKey") else None
         )
         passphrase = (
-            ssh_remote.validate_passphrase(raw["passphrase"])
-            if raw.get("passphrase")
-            else None
+            ssh_remote.validate_passphrase(raw["passphrase"]) if raw.get("passphrase") else None
         )
     except ssh_remote.SshConfigError as exc:
         raise HTTPException(status_code = 400, detail = str(exc)) from exc
@@ -1923,8 +1917,7 @@ def test_ssh_connection(
 
 @router.post("/ssh/browse", response_model = SshBrowseResponse)
 def browse_ssh_folder(
-    payload: SshBrowseRequest,
-    current_subject: str = Depends(get_current_subject),
+    payload: SshBrowseRequest, current_subject: str = Depends(get_current_subject)
 ):
     from core import ssh_remote
 
@@ -1934,14 +1927,10 @@ def browse_ssh_folder(
     try:
         validated = ssh_remote.validate_ssh_config({**raw, "remotePath": ""})
         private_key = (
-            ssh_remote.validate_private_key(raw["privateKey"])
-            if raw.get("privateKey")
-            else None
+            ssh_remote.validate_private_key(raw["privateKey"]) if raw.get("privateKey") else None
         )
         passphrase = (
-            ssh_remote.validate_passphrase(raw["passphrase"])
-            if raw.get("passphrase")
-            else None
+            ssh_remote.validate_passphrase(raw["passphrase"]) if raw.get("passphrase") else None
         )
         listing = ssh_remote.browse_remote_directory(
             validated,
@@ -1969,14 +1958,10 @@ def _apply_ssh_working_folder(project_id: str, ssh_input: SshWorkingFolderInput)
         if not validated.get("remotePath"):
             raise ssh_remote.SshConfigError("Remote folder path is required.")
         private_key = (
-            ssh_remote.validate_private_key(raw["privateKey"])
-            if raw.get("privateKey")
-            else None
+            ssh_remote.validate_private_key(raw["privateKey"]) if raw.get("privateKey") else None
         )
         passphrase = (
-            ssh_remote.validate_passphrase(raw["passphrase"])
-            if raw.get("passphrase")
-            else None
+            ssh_remote.validate_passphrase(raw["passphrase"]) if raw.get("passphrase") else None
         )
     except ssh_remote.SshConfigError as exc:
         raise HTTPException(status_code = 400, detail = str(exc)) from exc
@@ -2119,7 +2104,6 @@ def list_project_files(
     remote_cfg = _project_remote_ssh(project_id)
     if remote_cfg is not None:
         from core import ssh_remote
-
         try:
             listing = ssh_remote.list_remote_directory(
                 remote_cfg, project_id, path, show_hidden = show_hidden
@@ -2159,7 +2143,6 @@ def search_project_files(
     remote_cfg = _project_remote_ssh(project_id)
     if remote_cfg is not None:
         from core import ssh_remote
-
         try:
             return ProjectFileSearch(
                 **ssh_remote.search_remote_files(remote_cfg, project_id, q, limit)
@@ -2179,7 +2162,6 @@ def get_project_changes(project_id: str, current_subject: str = Depends(get_curr
     remote_cfg = _project_remote_ssh(project_id)
     if remote_cfg is not None:
         from core import ssh_remote
-
         return ProjectChanges(**ssh_remote.git_remote_changes(remote_cfg, project_id))
 
     root, _ = _project_files_root(project_id)
@@ -2248,7 +2230,6 @@ async def delete_project(
     # before any workspace work: the row is already gone.
     try:
         from core import ssh_remote
-
         await run_in_threadpool(ssh_remote.delete_project_ssh_secrets, project_id)
     except Exception:  # noqa: BLE001 - secret cleanup must not block project deletion
         logger.warning("failed to delete SSH secrets for project %s", project_id, exc_info = True)
