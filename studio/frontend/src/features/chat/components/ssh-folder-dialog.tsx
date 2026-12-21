@@ -304,7 +304,7 @@ export function SshFolderDialog({
                     className={cn(
                       "flex min-w-0 items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-left text-ui-12 transition-colors hover:bg-background",
                       authMethod === "ssh_config" && hostAlias === entry.alias
-                        ? "border-foreground/40 bg-background font-medium text-foreground"
+                        ? "border-[color-mix(in_oklab,var(--foreground)_calc(40%*var(--contrast-edge-gain,1)),transparent)] bg-background font-medium text-foreground"
                         : "border-border/70 text-muted-foreground",
                     )}
                     title={`${entry.username ? `${entry.username}@` : ""}${entry.host}:${entry.port}`}
@@ -407,7 +407,7 @@ export function SshFolderDialog({
                     className={cn(
                       "rounded-md border px-2 py-0.5 font-mono text-ui-11 transition-colors hover:bg-muted",
                       keyPath === path
-                        ? "border-foreground/40 bg-muted text-foreground"
+                        ? "border-[color-mix(in_oklab,var(--foreground)_calc(40%*var(--contrast-edge-gain,1)),transparent)] bg-muted text-foreground"
                         : "border-border/70 text-muted-foreground",
                     )}
                   >
